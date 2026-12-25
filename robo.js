@@ -84,7 +84,7 @@ const enviadasMem = new Map();
 const cacheTentativas = (() => { const m = new Map(); return { get: (k) => m.get(k), set: (k, v) => { m.set(k, v); }, del: (k) => { m.delete(k); }, flushAll: () => m.clear() }; })();
 async function getMessage(key) {
   const t = enviadasMem.get(key?.id);
-  if (t) return { conversation: t };
+  if (t) return typeof t === 'string' ? { conversation: t } : t;
   try {
     const r = (await api('GET', `robo_mensagens?wa_id=eq.${encodeURIComponent(key?.id || '')}&select=texto`))[0];
     if (r) return { conversation: r.texto };
@@ -247,11 +247,13 @@ async function fila() {
       await sock.presenceSubscribe(w.jid).catch(() => {});
       await sock.sendPresenceUpdate('composing', w.jid).catch(() => {});
       await sleep(Math.min(9000, 2500 + m.texto.length * 8));   // "digitando…" proporcional ao tamanho
-      const res = await sock.sendMessage(w.jid, { text: m.texto });
+      // com anexo (só PDF): o texto vai como legenda do documento
+      const pdf = m.anexo_b64 ? Buffer.from(m.anexo_b64, 'base64') : null;
+      const res = await sock.sendMessage(w.jid, pdf ? { document: pdf, mimetype: 'application/pdf', fileName: m.anexo_nome || 'documento.pdf', caption: m.texto } : { text: m.texto });
       const waId = res?.key?.id || null;
-      if (waId) enviadasMem.set(waId, m.texto);
+      if (waId) enviadasMem.set(waId, pdf && res.message ? res.message : m.texto);
       await sock.sendPresenceUpdate('paused', w.jid).catch(() => {});
-      await patchMsg(m.id, { status: 'enviado', enviado_em: agora(), erro: null, wa_id: waId });
+      await patchMsg(m.id, { status: 'enviado', enviado_em: agora(), erro: null, wa_id: waId, ...(pdf ? { anexo_b64: null } : {}) });
       enviadas++; log(`Enviada #${m.id} para ${mascara(fone)}.`);
     } catch (e) {
       erros++; log(`Erro na #${m.id}:`, e.message);
